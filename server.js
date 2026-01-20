@@ -1,68 +1,58 @@
 require("dotenv").config();
+const http = require("http");
 const WebSocket = require("ws");
 
 const PORT = process.env.PORT || 4000;
-const wss = new WebSocket.Server({ port: PORT });
+
+// ✅ Create HTTP server
+const server = http.createServer((req, res) => {
+  res.writeHead(200);
+  res.end("Chat WebSocket Server Running");
+});
+
+// ✅ Attach WebSocket to HTTP server
+const wss = new WebSocket.Server({ server });
 
 const ALLOWED_USERS = [
   process.env.USER1,
   process.env.USER2
 ].filter(Boolean);
 
-const rooms = {}; // { roomName: [{ ws, username }] }
+const rooms = {};
 
 wss.on("connection", (ws) => {
   let currentUser = null;
   let currentRoom = null;
 
   ws.on("message", (msg) => {
-    let data;
-    try {
-      data = JSON.parse(msg);
-    } catch {
-      return;
-    }
+    const data = JSON.parse(msg);
 
-    /* ================= JOIN ================= */
+    // JOIN
     if (data.type === "join") {
-      const { username, room } = data;
-
-      // 🔒 Username validation
-      if (!ALLOWED_USERS.includes(username)) {
+      if (!ALLOWED_USERS.includes(data.username)) {
         ws.send(JSON.stringify({
           type: "error",
-          message: "Unauthorized username"
+          message: "Unauthorized user"
         }));
         ws.close();
         return;
       }
 
-      currentUser = username;
-      currentRoom = room;
+      currentUser = data.username;
+      currentRoom = data.room;
 
       if (!rooms[currentRoom]) rooms[currentRoom] = [];
-
-      // ❌ Same username twice in same room not allowed
-      if (rooms[currentRoom].some(u => u.username === username)) {
-        ws.send(JSON.stringify({
-          type: "error",
-          message: "Username already in use"
-        }));
-        ws.close();
-        return;
-      }
-
-      rooms[currentRoom].push({ ws, username });
+      rooms[currentRoom].push({ ws, username: currentUser });
 
       broadcast(currentRoom, {
         type: "system",
-        text: `${username} joined`,
-        users: getUsers(currentRoom)
+        text: `${currentUser} joined`,
+        users: rooms[currentRoom].map(u => u.username)
       });
     }
 
-    /* ================= CHAT ================= */
-    if (data.type === "chat" && currentRoom && currentUser) {
+    // CHAT
+    if (data.type === "chat") {
       broadcast(currentRoom, {
         type: "chat",
         sender: currentUser,
@@ -74,19 +64,9 @@ wss.on("connection", (ws) => {
 
   ws.on("close", () => {
     if (!currentRoom) return;
-
-    rooms[currentRoom] =
-      rooms[currentRoom].filter(u => u.ws !== ws);
-
-    broadcast(currentRoom, {
-      type: "system",
-      text: `${currentUser} left`,
-      users: getUsers(currentRoom)
-    });
+    rooms[currentRoom] = rooms[currentRoom].filter(u => u.ws !== ws);
   });
 });
-
-/* ================= HELPERS ================= */
 
 function broadcast(room, data) {
   if (!rooms[room]) return;
@@ -97,8 +77,7 @@ function broadcast(room, data) {
   });
 }
 
-function getUsers(room) {
-  return rooms[room]?.map(u => u.username) || [];
-}
-
-console.log(`✅ WebSocket server running on port ${PORT}`);
+// ✅ Listen via HTTP server
+server.listen(PORT, () => {
+  console.log("WebSocket server running on port", PORT);
+});
